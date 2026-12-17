@@ -25,6 +25,9 @@ router.get('/stats', authMiddleware, adminMiddleware, adminController.getStats);
 // GET /api/admin/subscriptions
 router.get('/subscriptions', authMiddleware, adminMiddleware, adminController.getSubscriptions);
 
+// All Stripe payments across users, with monthly totals
+router.get('/transactions', authMiddleware, adminMiddleware, adminController.getTransactions);
+
 // POST /api/admin/notifications
 router.post('/notifications', authMiddleware, adminMiddleware, sendNotificationValidator, validate, adminController.sendNotification);
 

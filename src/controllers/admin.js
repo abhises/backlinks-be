@@ -223,7 +223,13 @@ const deleteUser = async (req, res) => {
       try {
         await stripe.subscriptions.cancel(target.stripeSubscriptionId);
       } catch (err) {
-        console.error(`Failed to cancel Stripe subscription for deleted user ${userId}:`, err.message);
+        // resource_missing: the subscription belongs to another Stripe
+        // account (e.g. old test-mode data), so there is nothing to cancel.
+        if (err.code === 'resource_missing') {
+          console.warn(`Stripe subscription ${target.stripeSubscriptionId} for deleted user ${userId} not found in this Stripe account; nothing to cancel.`);
+        } else {
+          console.error(`Failed to cancel Stripe subscription for deleted user ${userId}:`, err.message);
+        }
       }
     }
 
@@ -385,8 +391,115 @@ const getAllFeedback = async (req, res) => {
   }
 };
 
+// Every Stripe invoice (all users) from the last `months` months, newest first,
+// with per-month totals. Invoices are matched to users by Stripe customer id.
+const MAX_INVOICES = 2000;
+const monthKey = (d) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+
+const getTransactions = async (req, res) => {
+  try {
+    const months = Math.min(Math.max(parseInt(req.query.months, 10) || 12, 1), 36);
+    const now = new Date();
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (months - 1), 1));
+
+    const invoices = [];
+    for await (const inv of stripe.invoices.list({
+      limit: 100,
+      created: { gte: Math.floor(start.getTime() / 1000) },
+    })) {
+      if (inv.status !== 'draft') invoices.push(inv);
+      if (invoices.length >= MAX_INVOICES) break;
+    }
+
+    const customerIds = [...new Set(invoices
+      .map(inv => (typeof inv.customer === 'string' ? inv.customer : inv.customer?.id))
+      .filter(Boolean))];
+    const users = await prisma.user.findMany({
+      where: { stripeCustomerId: { in: customerIds } },
+      select: {
+        id: true, name: true, email: true, stripeCustomerId: true,
+        teamMemberships: { select: { workspace: { select: { domain: true } } }, take: 1 },
+      },
+    });
+    const userByCustomer = new Map(users.map(u => [u.stripeCustomerId, u]));
+
+    // Month buckets, oldest first, so the page can show empty months too.
+    const monthly = new Map();
+    for (let i = 0; i < months; i++) {
+      const d = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + i, 1));
+      monthly.set(monthKey(d), { month: monthKey(d), revenue: 0, payments: 0, payers: new Set(), failed: 0 });
+    }
+
+    const currencies = new Set();
+    const transactions = invoices.map(inv => {
+      const customer = typeof inv.customer === 'string' ? inv.customer : inv.customer?.id;
+      const user = userByCustomer.get(customer);
+      const date = new Date(inv.created * 1000);
+      const bucket = monthly.get(monthKey(date));
+      const paid = inv.status === 'paid' && inv.amount_paid > 0;
+      if (bucket) {
+        if (paid) {
+          bucket.revenue += inv.amount_paid;
+          bucket.payments += 1;
+          bucket.payers.add(customer);
+          currencies.add(inv.currency.toUpperCase());
+        } else if (inv.status === 'open' || inv.status === 'uncollectible') {
+          bucket.failed += 1;
+        }
+      }
+      return {
+        id: inv.id,
+        number: inv.number,
+        date,
+        userId: user?.id || null,
+        name: user?.name || inv.customer_name || null,
+        email: user?.email || inv.customer_email || null,
+        domain: user?.teamMemberships?.[0]?.workspace?.domain || null,
+        // subscription_create | subscription_cycle | subscription_update | manual
+        reason: inv.billing_reason,
+        isTrialStart: inv.billing_reason === 'subscription_create' && inv.total === 0,
+        amount: inv.total / 100,
+        amountPaid: inv.amount_paid / 100,
+        currency: inv.currency.toUpperCase(),
+        status: inv.status, // open | paid | uncollectible | void
+        invoiceUrl: inv.hosted_invoice_url || null,
+        customerId: customer || null,
+      };
+    });
+
+    const months_ = [...monthly.values()].map(m => ({
+      month: m.month,
+      revenue: m.revenue / 100,
+      payments: m.payments,
+      payers: m.payers.size,
+      failed: m.failed,
+    }));
+    const totalRevenue = months_.reduce((a, m) => a + m.revenue, 0);
+    const totalPayments = months_.reduce((a, m) => a + m.payments, 0);
+
+    res.json({
+      months,
+      currency: [...currencies][0] || 'USD',
+      stripeMode: /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY || '') ? 'live' : 'test',
+      truncated: invoices.length >= MAX_INVOICES,
+      totals: {
+        revenue: Math.round(totalRevenue * 100) / 100,
+        payments: totalPayments,
+        thisMonth: months_[months_.length - 1]?.revenue || 0,
+        average: totalPayments ? Math.round((totalRevenue / totalPayments) * 100) / 100 : 0,
+      },
+      monthly: months_,
+      transactions,
+    });
+  } catch (err) {
+    console.error('Error in getTransactions:', err);
+    res.status(500).json({ error: 'Could not load transactions from Stripe' });
+  }
+};
+
 module.exports = {
   getSubscriptions,
+  getTransactions,
   getStats,
   sendNotification,
   getNotifications,

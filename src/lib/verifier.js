@@ -167,7 +167,8 @@ const verifyWorkspaceLanguage = async (domain, claimedLanguage) => {
   return {
     verificationStatus,
     detectedLanguage: detectedLanguage || claimedLanguage,
-    hreflangTags: hreflangList.length > 0 ? JSON.stringify(hreflangList) : null,
+    // Capped so a site with hundreds of alternates can't overflow the column.
+    hreflangTags: hreflangList.length > 0 ? JSON.stringify(hreflangList.slice(0, 200)) : null,
     verificationNotes: notes.join(' | ')
   };
 };

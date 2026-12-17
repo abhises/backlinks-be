@@ -74,9 +74,10 @@ const register = async (req, res) => {
 
     const language = getLanguageFromReq(req);
     const hashedPassword = await bcrypt.hash(password, 12);
-    const trialEndsAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    // No free trial yet: it starts when the user adds a card through Stripe
+    // Checkout (see controllers/billing.js). Until then the account is locked.
     const user = await prisma.user.create({
-      data: { name, email, hashedPassword, language, trialEndsAt, subscriptionStatus: 'TRIALING' },
+      data: { name, email, hashedPassword, language, trialEndsAt: null, subscriptionStatus: 'TRIALING' },
     });
 
     // Send welcome email asynchronously without blocking registration
@@ -179,14 +180,14 @@ const google = async (req, res) => {
     } else {
       const language = getLanguageFromReq(req);
       // Create a user without a password
-      const trialEndsAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      // The free trial starts only once a card is added via Stripe Checkout.
       user = await prisma.user.create({
         data: {
           name: name || email.split('@')[0],
           email,
           hashedPassword: null,
           language,
-          trialEndsAt,
+          trialEndsAt: null,
           subscriptionStatus: 'TRIALING',
         },
       });

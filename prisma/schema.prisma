@@ -45,7 +45,7 @@ model Workspace {
   monthlyTraffic     Int?
   verificationStatus String    @default("UNVERIFIED") // VERIFIED | FLAGGED | UNVERIFIED | FAILED
   detectedLanguage   String?
-  hreflangTags       String?
+  hreflangTags       String?   @db.Text // JSON list of hreflang alternates; can be long
   lastVerifiedAt     DateTime?
   verificationNotes  String?    @db.Text
   createdAt          DateTime  @default(now())

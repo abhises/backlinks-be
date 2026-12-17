@@ -1,5 +1,6 @@
 const prisma = require('../lib/prisma');
 const stripe = require('../lib/stripe');
+const { hasFreeAccess } = require('../lib/access');
 const { sendAdminBroadcastEmail } = require('../lib/email');
 
 const getSubscriptions = async (req, res) => {
@@ -16,6 +17,8 @@ const getSubscriptions = async (req, res) => {
         trialEndsAt: true,
         stripeCustomerId: true,
         stripeSubscriptionId: true,
+        freeAccess: true,
+        freeAccessUntil: true,
         teamMemberships: {
           select: { workspace: { select: { domain: true, websiteName: true } } },
         },
@@ -52,6 +55,8 @@ const getSubscriptions = async (req, res) => {
         trialEndsAt: u.trialEndsAt,
         stripeCustomerId: u.stripeCustomerId,
         stripeSubscriptionId: u.stripeSubscriptionId,
+        isFreeAccess: hasFreeAccess(u),
+        freeAccessUntil: u.freeAccess ? u.freeAccessUntil : null,
         workspace: u.teamMemberships[0]?.workspace || null,
         lastPayment,
       };
@@ -144,6 +149,12 @@ const getUsers = async (req, res) => {
         role: true,
         language: true,
         createdAt: true,
+        subscriptionStatus: true,
+        trialEndsAt: true,
+        stripeSubscriptionId: true,
+        freeAccess: true,
+        freeAccessUntil: true,
+        freeAccessNote: true,
         teamMemberships: {
           include: { workspace: true }
         }
@@ -497,8 +508,44 @@ const getTransactions = async (req, res) => {
   }
 };
 
+// Gives (or takes away) free Pro access: full access without paying. `until`
+// is an optional end date (YYYY-MM-DD or ISO); empty means no end date.
+// It doesn't touch Stripe: a user who also pays keeps their subscription.
+const setFreeAccess = async (req, res) => {
+  try {
+    const { enabled, until, note } = req.body || {};
+    if (typeof enabled !== 'boolean') return res.status(400).json({ error: '`enabled` must be true or false' });
+
+    let freeAccessUntil = null;
+    if (enabled && until) {
+      // A bare date means "through the end of that day" (UTC).
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(until) ? new Date(`${until}T23:59:59.999Z`) : new Date(until);
+      if (Number.isNaN(d.getTime())) return res.status(400).json({ error: 'Invalid end date' });
+      if (d <= new Date()) return res.status(400).json({ error: 'End date must be in the future' });
+      freeAccessUntil = d;
+    }
+    const cleanNote = enabled && typeof note === 'string' ? note.trim().slice(0, 255) || null : null;
+
+    const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true, role: true } });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.role === 'ADMIN') return res.status(400).json({ error: 'Admins already have full access' });
+
+    const user = await prisma.user.update({
+      where: { id: target.id },
+      data: { freeAccess: enabled, freeAccessUntil, freeAccessNote: cleanNote },
+      select: { id: true, freeAccess: true, freeAccessUntil: true, freeAccessNote: true, stripeSubscriptionId: true, subscriptionStatus: true },
+    });
+    console.log(`Admin ${req.user.userId} ${enabled ? 'granted' : 'removed'} free access for user ${user.id}${freeAccessUntil ? ` until ${freeAccessUntil.toISOString()}` : ''}`);
+    res.json({ user });
+  } catch (err) {
+    console.error('Error in setFreeAccess:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+
 module.exports = {
   getSubscriptions,
+  setFreeAccess,
   getTransactions,
   getStats,
   sendNotification,

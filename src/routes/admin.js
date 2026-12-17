@@ -37,6 +37,8 @@ router.get('/notifications', authMiddleware, adminMiddleware, adminController.ge
 // GET /api/admin/users
 router.get('/users', authMiddleware, adminMiddleware, adminController.getUsers);
 router.put('/users/:id', authMiddleware, adminMiddleware, updateUserValidator, validate, adminController.updateUser);
+// Free Pro access without paying (admin-granted)
+router.put('/users/:id/free-access', authMiddleware, adminMiddleware, adminController.setFreeAccess);
 router.delete('/users/:id', authMiddleware, adminMiddleware, adminController.deleteUser);
 
 // GET /api/admin/backlinks

@@ -3,6 +3,7 @@ const cron = require('node-cron');
 const wsManager = require('../lib/ws');
 const { sendNewMatchEmail } = require('../lib/email');
 const { isBetaMode } = require('../lib/platformMode');
+const { hasPaidAccess, paidAccessWhere } = require('../lib/access');
 
 const runWeeklyMatching = async () => {
   console.log(`[${new Date().toISOString()}] Running automated connection matching algorithm...`);
@@ -21,12 +22,7 @@ const runWeeklyMatching = async () => {
             role: 'OWNER',
             user: {
               role: { not: 'ADMIN' },
-              ...(betaMode ? {} : {
-                OR: [
-                  { subscriptionStatus: 'ACTIVE' },
-                  { subscriptionStatus: 'TRIALING', trialEndsAt: { gt: now } },
-                ],
-              }),
+              ...(betaMode ? {} : paidAccessWhere(now)),
             }
           }
         }
@@ -285,8 +281,7 @@ const matchNewWorkspace = async (newWorkspaceId) => {
       return { success: false, message: 'Workspace owner not eligible.' };
     }
     if (!betaMode) {
-      const eligible = wsOwner.subscriptionStatus === 'ACTIVE' ||
-        (wsOwner.subscriptionStatus === 'TRIALING' && wsOwner.trialEndsAt && wsOwner.trialEndsAt > now);
+      const eligible = hasPaidAccess(wsOwner, now);
       if (!eligible) return { success: false, message: 'Workspace owner not eligible for matching.' };
     }
 
@@ -302,12 +297,7 @@ const matchNewWorkspace = async (newWorkspaceId) => {
             role: 'OWNER',
             user: {
               role: { not: 'ADMIN' },
-              ...(betaMode ? {} : {
-                OR: [
-                  { subscriptionStatus: 'ACTIVE' },
-                  { subscriptionStatus: 'TRIALING', trialEndsAt: { gt: now } },
-                ],
-              }),
+              ...(betaMode ? {} : paidAccessWhere(now)),
             }
           }
         }

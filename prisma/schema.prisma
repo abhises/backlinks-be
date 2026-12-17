@@ -27,6 +27,11 @@ model User {
   // days added to the first billing period's displayed countdown. Stripe's
   // actual charge/renewal cadence is untouched — this is display-only.
   subscriptionBonusDays Int      @default(0)
+  // Free Pro access granted by an admin: full access without paying or adding
+  // a card. freeAccessUntil null = no end date. See src/lib/access.js.
+  freeAccess           Boolean   @default(false)
+  freeAccessUntil      DateTime?
+  freeAccessNote       String?   @db.VarChar(255)
 
   teamMemberships TeamMember[]
   sentMessages    ChatMessage[]

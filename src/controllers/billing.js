@@ -3,6 +3,7 @@ const prisma = require('../lib/prisma');
 const wsManager = require('../lib/ws');
 const { sendSubscriptionActiveEmail } = require('../lib/email');
 const { isBetaMode } = require('../lib/platformMode');
+const { hasFreeAccess } = require('../lib/access');
 
 const getUserWorkspace = async (userId) => {
   const member = await prisma.teamMember.findFirst({ where: { userId }, select: { workspaceId: true } });
@@ -142,7 +143,7 @@ const getStatus = async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user.userId },
-      select: { subscriptionStatus: true, trialEndsAt: true, stripeSubscriptionId: true, stripeCustomerId: true, subscriptionBonusDays: true },
+      select: { subscriptionStatus: true, trialEndsAt: true, stripeSubscriptionId: true, stripeCustomerId: true, subscriptionBonusDays: true, freeAccess: true, freeAccessUntil: true },
     });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -151,7 +152,9 @@ const getStatus = async (req, res) => {
     // A no-card trial: only accounts created before the card requirement have
     // one (TRIALING with a trialEndsAt and no subscription).
     let isTrialActive = user.subscriptionStatus === 'TRIALING' && !!user.trialEndsAt && user.trialEndsAt > now;
-    const hasAccess = betaMode || user.subscriptionStatus === 'ACTIVE' || isTrialActive;
+    // Free Pro access given by an admin: no card or payment needed.
+    const isFreeAccess = hasFreeAccess(user, now);
+    const hasAccess = betaMode || user.subscriptionStatus === 'ACTIVE' || isTrialActive || isFreeAccess;
     let trialDaysLeft = isTrialActive
       ? Math.max(0, Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / DAY_MS))
       : 0;
@@ -217,6 +220,11 @@ const getStatus = async (req, res) => {
       cancelAtPeriodEnd,
       needsCard,
       isCardTrial,
+      isFreeAccess,
+      freeAccessUntil: isFreeAccess ? user.freeAccessUntil : null,
+      freeAccessDaysLeft: isFreeAccess && user.freeAccessUntil
+        ? Math.max(0, Math.ceil((user.freeAccessUntil.getTime() - now.getTime()) / DAY_MS))
+        : null,
       trialDays: TRIAL_DAYS,
       stripeCustomerId: user.stripeCustomerId,
       platformMode: betaMode ? 'BETA' : 'PAID',

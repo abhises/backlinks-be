@@ -12,6 +12,11 @@ const hasPaidAccess = (user, now = new Date()) =>
   (user?.subscriptionStatus === 'TRIALING' && !!user.trialEndsAt && user.trialEndsAt > now) ||
   hasFreeAccess(user, now);
 
+// Signed up under the card-first rules but never added a card (no trial
+// started, no subscription) and has no other access. Beta mode: callers.
+const needsCard = (user, now = new Date()) =>
+  !!user && user.role !== 'ADMIN' && !user.trialEndsAt && !user.stripeSubscriptionId && !hasPaidAccess(user, now);
+
 // The same rule as a Prisma `where` on User, for queries (e.g. the matcher).
 const paidAccessWhere = (now = new Date()) => ({
   OR: [
@@ -27,4 +32,4 @@ const ACCESS_SELECT = {
   role: true, subscriptionStatus: true, trialEndsAt: true, freeAccess: true, freeAccessUntil: true,
 };
 
-module.exports = { hasFreeAccess, hasPaidAccess, paidAccessWhere, ACCESS_SELECT };
+module.exports = { hasFreeAccess, hasPaidAccess, needsCard, paidAccessWhere, ACCESS_SELECT };

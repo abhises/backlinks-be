@@ -550,6 +550,18 @@ const sendAdminCardAddedEmail = (adminEmail, adminName, client) =>
     ctaLabel: 'View Subscriptions',
   });
 
+const sendAdminLoginWithoutCardEmail = (adminEmail, adminName, client) =>
+  sendAdminClientAlertEmail(adminEmail, adminName, {
+    subject: `Login without card: ${client.name || client.email}`,
+    heading: 'Client logged in without a card 🔒',
+    lines: [
+      `<strong>${escapeHtml(client.name || '')}</strong> (${escapeHtml(client.email)}) just logged in${client.method === 'google' ? ' with Google' : ''}, but hasn't added a card yet.`,
+      `They signed up on ${new Date(client.createdAt).toUTCString().slice(0, 16)} and can't use SerpSupport until they start their free trial. A quick follow-up might help them finish.`,
+    ],
+    ctaPath: '/admin/users',
+    ctaLabel: 'View Users',
+  });
+
 module.exports = {
   sendWelcomeEmail,
   sendNewMatchEmail,
@@ -561,4 +573,5 @@ module.exports = {
   sendNewFeedbackEmail,
   sendAdminNewClientEmail,
   sendAdminCardAddedEmail,
+  sendAdminLoginWithoutCardEmail,
 };

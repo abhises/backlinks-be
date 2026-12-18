@@ -3,7 +3,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const prisma = require('../lib/prisma');
 const { sendWelcomeEmail, sendPasswordResetEmail } = require('../lib/email');
-const { notifyAdminsNewClient } = require('../lib/adminAlerts');
+const { notifyAdminsNewClient, notifyAdminsLoginWithoutCard } = require('../lib/adminAlerts');
 
 // OAuth client ID(s) the frontend's Google sign-in uses (public values, not secrets).
 // Override with GOOGLE_CLIENT_ID (comma-separated for several).
@@ -126,6 +126,8 @@ const login = async (req, res) => {
     const domainMismatch = checkDomainMatch(user, req);
     if (domainMismatch) return res.status(403).json(domainMismatch);
 
+    notifyAdminsLoginWithoutCard(user, 'email');
+
     const token = signSession(user);
 
     res.cookie('token', token, {
@@ -179,6 +181,7 @@ const google = async (req, res) => {
     if (user) {
       const domainMismatch = checkDomainMatch(user, req);
       if (domainMismatch) return res.status(403).json(domainMismatch);
+      notifyAdminsLoginWithoutCard(user, 'google');
     } else {
       const language = getLanguageFromReq(req);
       // Create a user without a password

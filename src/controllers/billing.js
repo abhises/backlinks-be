@@ -279,6 +279,9 @@ const createCheckoutSession = async (req, res) => {
       line_items: [{ price: PRICE_ID, quantity: 1 }],
       // Always collect a card, even though the trial's first invoice is $0.
       payment_method_collection: 'always',
+      // Shows "Add promotion code" on the card page, for codes made in
+      // Admin → Promo codes (see controllers/promoCodes.js).
+      allow_promotion_codes: true,
       subscription_data: {
         ...(trial ? { trial_period_days: TRIAL_DAYS } : {}),
         metadata: { userId: user.id },

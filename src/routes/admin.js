@@ -28,6 +28,12 @@ router.get('/subscriptions', authMiddleware, adminMiddleware, adminController.ge
 // All Stripe payments across users, with monthly totals
 router.get('/transactions', authMiddleware, adminMiddleware, adminController.getTransactions);
 
+// Promo codes (Stripe coupons + promotion codes) clients enter at checkout
+const promoCodes = require('../controllers/promoCodes');
+router.get('/promo-codes', authMiddleware, adminMiddleware, promoCodes.listPromoCodes);
+router.post('/promo-codes', authMiddleware, adminMiddleware, promoCodes.createPromoCode);
+router.put('/promo-codes/:id', authMiddleware, adminMiddleware, promoCodes.setPromoCodeActive);
+
 // POST /api/admin/notifications
 router.post('/notifications', authMiddleware, adminMiddleware, sendNotificationValidator, validate, adminController.sendNotification);
 

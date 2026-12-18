@@ -13,7 +13,9 @@ const loginValidator = [
 ];
 
 const googleValidator = [
-  body('credential').notEmpty().withMessage('Google credential is required'),
+  body('credential').optional().isString(),
+  body('accessToken').optional().isString(),
+  body().custom((b) => !!(b && (b.credential || b.accessToken))).withMessage('Google credential is required'),
   body('language').optional().isString().trim()
 ];
 

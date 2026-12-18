@@ -144,34 +144,48 @@ const login = async (req, res) => {
   }
 };
 
+// Verifies a Google sign-in and returns { email, name }, or null if invalid.
+// Accepts either an ID token (`credential`, from the rendered Google button)
+// or an OAuth access token (`accessToken`, from a custom "Continue with
+// Google" button using the token client). Both must be issued to OUR client.
+const verifyGoogleSignIn = async ({ credential, accessToken }) => {
+  if (credential) {
+    const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(credential))}`);
+    if (!response.ok) return { error: 'Invalid Google credential' };
+    const payload = await response.json();
+    // Without the aud check a token the user gave any other Google-login site
+    // could be replayed here.
+    if (!GOOGLE_CLIENT_IDS.includes(payload.aud)) return { error: 'Invalid Google credential' };
+    if (!['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) return { error: 'Invalid Google credential' };
+    if (payload.email_verified !== 'true' && payload.email_verified !== true) return { error: 'Google email is not verified' };
+    return { email: payload.email, name: payload.name };
+  }
+
+  const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(String(accessToken))}`);
+  if (!tokenRes.ok) return { error: 'Invalid Google credential' };
+  const info = await tokenRes.json();
+  if (!GOOGLE_CLIENT_IDS.includes(info.aud) && !GOOGLE_CLIENT_IDS.includes(info.azp)) return { error: 'Invalid Google credential' };
+  if (!(Number(info.expires_in) > 0)) return { error: 'Invalid Google credential' };
+  const userRes = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!userRes.ok) return { error: 'Invalid Google credential' };
+  const profile = await userRes.json();
+  if (!profile.email || (info.email && info.email !== profile.email)) return { error: 'Invalid Google credential' };
+  if (profile.email_verified !== true && profile.email_verified !== 'true') return { error: 'Google email is not verified' };
+  return { email: profile.email, name: profile.name };
+};
+
 const google = async (req, res) => {
-  const { credential } = req.body;
-  if (!credential) {
+  const { credential, accessToken } = req.body;
+  const isStr = (v) => typeof v === 'string' && v.length > 0 && v.length <= 4096;
+  if (!isStr(credential) && !isStr(accessToken)) {
     return res.status(400).json({ error: 'Google credential is required' });
   }
 
   try {
-    // Verify token with Google's tokeninfo endpoint
-    const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(credential))}`);
-    if (!response.ok) {
-      return res.status(400).json({ error: 'Invalid Google credential' });
-    }
-
-    const payload = await response.json();
-
-    // The token must have been issued to OUR Google client. Without this check a
-    // token the user gave any other Google-login site could be replayed here.
-    if (!GOOGLE_CLIENT_IDS.includes(payload.aud)) {
-      return res.status(400).json({ error: 'Invalid Google credential' });
-    }
-    if (!['accounts.google.com', 'https://accounts.google.com'].includes(payload.iss)) {
-      return res.status(400).json({ error: 'Invalid Google credential' });
-    }
-
-    // Verify email is verified
-    if (payload.email_verified !== 'true' && payload.email_verified !== true) {
-      return res.status(400).json({ error: 'Google email is not verified' });
-    }
+    const payload = await verifyGoogleSignIn(isStr(credential) ? { credential } : { accessToken });
+    if (payload.error) return res.status(400).json({ error: payload.error });
 
     const { email, name } = payload;
 

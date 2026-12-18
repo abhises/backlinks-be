@@ -2,7 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const prisma = require('../lib/prisma');
-const { sendWelcomeEmail, sendPasswordResetEmail } = require('../lib/email');
+const { sendWelcomeEmail, sendPasswordResetEmail, sendSetPasswordEmail, getFrontendUrl } = require('../lib/email');
 const { notifyAdminsNewClient, notifyAdminsLoginWithoutCard } = require('../lib/adminAlerts');
 
 // OAuth client ID(s) the frontend's Google sign-in uses (public values, not secrets).
@@ -61,9 +61,12 @@ const checkDomainMatch = (user, req) => {
 
 const register = async (req, res) => {
   let { name, email, password } = req.body;
-  if (!email || !password) {
-    return res.status(400).json({ error: 'Email and password are required' });
+  if (!email) {
+    return res.status(400).json({ error: 'Email is required' });
   }
+  // No password = email-only signup: they go straight to the card step and
+  // choose a password afterwards (also emailed a link, in case they leave).
+  const emailOnly = !password;
   email = email.toLowerCase().trim();
   if (!name || !name.trim()) {
     name = email.split('@')[0];
@@ -74,12 +77,25 @@ const register = async (req, res) => {
     if (existing) return res.status(409).json({ error: 'Email address already exists' });
 
     const language = getLanguageFromReq(req);
-    const hashedPassword = await bcrypt.hash(password, 12);
+    const hashedPassword = emailOnly ? null : await bcrypt.hash(password, 12);
+    const setPasswordToken = emailOnly ? crypto.randomBytes(32).toString('hex') : null;
     // No free trial yet: it starts when the user adds a card through Stripe
     // Checkout (see controllers/billing.js). Until then the account is locked.
     const user = await prisma.user.create({
-      data: { name, email, hashedPassword, language, trialEndsAt: null, subscriptionStatus: 'TRIALING' },
+      data: {
+        name, email, hashedPassword, language, trialEndsAt: null, subscriptionStatus: 'TRIALING',
+        ...(emailOnly ? {
+          passwordSetupPending: true,
+          resetToken: setPasswordToken,
+          resetTokenExpiry: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        } : {}),
+      },
     });
+    if (emailOnly) {
+      const link = `${getFrontendUrl(language)}/reset-password?token=${setPasswordToken}&setup=1`;
+      sendSetPasswordEmail(user.email, user.name, link, language)
+        .catch(err => console.error('Non-fatal: Error sending set password email:', err.message || err));
+    }
 
     // Send welcome email asynchronously without blocking registration
     sendWelcomeEmail(user.email, user.name, language).catch(err => console.error('Non-fatal: Error sending welcome email:', err.message || err));
@@ -93,7 +109,7 @@ const register = async (req, res) => {
       secure: true,
       sameSite: 'lax'
     }).json({
-      user: { id: user.id, name: user.name, email: user.email, role: user.role, language: user.language },
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, language: user.language, passwordSetupPending: user.passwordSetupPending },
     });
   } catch (err) {
     console.error(err);
@@ -116,7 +132,9 @@ const login = async (req, res) => {
 
     if (!user.hashedPassword) {
       return res.status(401).json({
-        error: 'This account was registered using Google. Please sign in with Google.'
+        error: user.passwordSetupPending
+          ? "You haven't chosen a password yet. Use the link we emailed you, or click 'Forgot password' to get a new one."
+          : 'This account was registered using Google. Please sign in with Google.'
       });
     }
 
@@ -240,7 +258,7 @@ const getMe = async (req, res) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user.userId },
-      select: { id: true, name: true, email: true, role: true, language: true, createdAt: true },
+      select: { id: true, name: true, email: true, role: true, language: true, createdAt: true, passwordSetupPending: true },
     });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -298,6 +316,27 @@ const forgotPassword = async (req, res) => {
   }
 };
 
+// Email-only signups choose their password here, while logged in, right
+// after adding their card. Only works while the password is still pending.
+const setPassword = async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.userId } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!user.passwordSetupPending) {
+      return res.status(400).json({ error: 'Your password is already set. Use Settings to change it.' });
+    }
+    const hashedPassword = await bcrypt.hash(String(req.body.password), 12);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { hashedPassword, passwordSetupPending: false, resetToken: null, resetTokenExpiry: null },
+    });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Error in setPassword:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+
 const resetPassword = async (req, res) => {
   const { token, newPassword } = req.body;
   if (!token || !newPassword) {
@@ -325,6 +364,7 @@ const resetPassword = async (req, res) => {
       where: { id: user.id },
       data: {
         hashedPassword,
+        passwordSetupPending: false,
         resetToken: null,
         resetTokenExpiry: null,
         tokenVersion: { increment: 1 }, // sign out every existing session
@@ -396,6 +436,7 @@ module.exports = {
   getMe,
   forgotPassword,
   resetPassword,
+  setPassword,
   updateLanguage,
   logout
 };

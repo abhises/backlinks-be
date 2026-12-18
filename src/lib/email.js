@@ -550,6 +550,44 @@ const sendAdminCardAddedEmail = (adminEmail, adminName, client) =>
     ctaLabel: 'View Subscriptions',
   });
 
+const SET_PASSWORD_TR = {
+  en: { subject: 'Choose your SerpSupport password 🔑', heading: 'Choose your password 🔑', hi: (n) => `Hi ${n || 'there'},`,
+        body: 'Your SerpSupport account is ready. Choose a password so you can log in any time. This link works for <strong>7 days</strong>.',
+        cta: 'Choose password', fallback: 'Or copy and paste this link into your browser:' },
+  fi: { subject: 'Valitse SerpSupport-salasanasi 🔑', heading: 'Valitse salasanasi 🔑', hi: (n) => `Hei ${n || ''},`,
+        body: 'SerpSupport-tilisi on valmis. Valitse salasana, jotta voit kirjautua milloin tahansa. Linkki on voimassa <strong>7 päivää</strong>.',
+        cta: 'Valitse salasana', fallback: 'Tai kopioi tämä linkki selaimeesi:' },
+  nl: { subject: 'Kies je SerpSupport-wachtwoord 🔑', heading: 'Kies je wachtwoord 🔑', hi: (n) => `Hallo ${n || ''},`,
+        body: 'Je SerpSupport-account is klaar. Kies een wachtwoord zodat je altijd kunt inloggen. Deze link werkt <strong>7 dagen</strong>.',
+        cta: 'Wachtwoord kiezen', fallback: 'Of kopieer deze link in je browser:' },
+};
+
+// For accounts created with only an email: a link to choose a password.
+const sendSetPasswordEmail = async (email, name, link, language = 'en') => {
+  console.log(`[SET PASSWORD LINK FOR ${email}]: ${link}`);
+  if (process.env.NODE_ENV !== 'production') return;
+  const tr = SET_PASSWORD_TR[language] || SET_PASSWORD_TR.en;
+  try {
+    const info = await transporter.sendMail({
+      from: `"SerpSupport" <${process.env.EMAIL_USER}>`,
+      to: email,
+      subject: tr.subject,
+      html: emailWrapper(`
+        ${h1(tr.heading)}
+        ${p(tr.hi(name && escapeHtml(name)))}
+        ${p(tr.body)}
+        ${ctaButton(link, tr.cta)}
+        <p style="font-size: 14px; color: #777; line-height: 1.5; text-align: center; margin-top: 20px;">
+          ${tr.fallback}<br/><a href="${link}" style="color: #00b899; word-break: break-all;">${link}</a>
+        </p>
+      `),
+    });
+    console.log('Set password email sent: %s', info.messageId);
+  } catch (error) {
+    console.error('Error sending set password email:', error);
+  }
+};
+
 const sendAdminLoginWithoutCardEmail = (adminEmail, adminName, client) =>
   sendAdminClientAlertEmail(adminEmail, adminName, {
     subject: `Login without card: ${client.name || client.email}`,
@@ -574,4 +612,6 @@ module.exports = {
   sendAdminNewClientEmail,
   sendAdminCardAddedEmail,
   sendAdminLoginWithoutCardEmail,
+  sendSetPasswordEmail,
+  getFrontendUrl,
 };

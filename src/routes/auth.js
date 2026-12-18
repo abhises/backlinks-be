@@ -7,6 +7,7 @@ const {
   registerValidator,
   loginValidator,
   googleValidator,
+  setPasswordValidator,
   forgotPasswordValidator,
   resetPasswordValidator,
   updateLanguageValidator
@@ -18,6 +19,7 @@ router.post('/register', authIpLimiter, authLimiter, registerValidator, validate
 router.post('/login', authIpLimiter, authLimiter, loginValidator, validate, authController.login);
 router.post('/google', authIpLimiter, googleValidator, validate, authController.google);
 router.post('/forgot-password', authIpLimiter, authLimiter, forgotPasswordValidator, validate, authController.forgotPassword);
+router.post('/set-password', authMiddleware, setPasswordValidator, validate, authController.setPassword);
 router.post('/reset-password', authIpLimiter, authLimiter, resetPasswordValidator, validate, authController.resetPassword);
 router.post('/logout', authController.logout);
 router.get('/me', authMiddleware, authController.getMe);

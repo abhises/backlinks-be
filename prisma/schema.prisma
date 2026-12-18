@@ -11,6 +11,9 @@ model User {
   name           String
   email          String        @unique
   hashedPassword String?
+  // Signed up with only an email (straight to the card step): they still
+  // have to choose a password. Google accounts never set this.
+  passwordSetupPending Boolean @default(false)
   role             String        @default("CLIENT") // ADMIN | CLIENT
   language         String        @default("en")     // nl | fi | en
   resetToken       String?       @unique

@@ -102,7 +102,9 @@ const runWeeklyMatching = async () => {
         }
       }
       
-      let poolExhaustedWarningSent = false;
+      // Say "no new matches" only if neither direction got a match this run.
+      let poolExhausted = false;
+      const createdBefore = createdCount;
       
       const wsLang = ws.language || ws.teamMembers?.[0]?.user?.language || 'en';
       const neededGiving = Math.max(0, matchAmount - activeGivingCounts[ws.id]);
@@ -113,12 +115,7 @@ const runWeeklyMatching = async () => {
           const wLang = w.language || w.teamMembers?.[0]?.user?.language || 'en';
           return !excludedReceivers.has(w.id) && activeReceivingCounts[w.id] < matchAmount && wLang === wsLang;
         });
-        if (potentialReceivers.length === 0 && !poolExhaustedWarningSent) {
-          wsManager.sendNotification(ws.id, {
-            type: 'no_matches',
-          });
-          poolExhaustedWarningSent = true;
-        }
+        if (potentialReceivers.length === 0) poolExhausted = true;
 
         const receivers = potentialReceivers
           .sort((a, b) => {
@@ -184,12 +181,7 @@ const runWeeklyMatching = async () => {
           const wLang = w.language || w.teamMembers?.[0]?.user?.language || 'en';
           return !excludedGivers.has(w.id) && activeGivingCounts[w.id] < matchAmount && wLang === wsLang;
         });
-        if (potentialGivers.length === 0 && !poolExhaustedWarningSent) {
-          wsManager.sendNotification(ws.id, {
-            type: 'no_matches',
-          });
-          poolExhaustedWarningSent = true;
-        }
+        if (potentialGivers.length === 0) poolExhausted = true;
 
         const givers = potentialGivers
           .sort((a, b) => {
@@ -245,6 +237,10 @@ const runWeeklyMatching = async () => {
           
           createdCount++;
         }
+      }
+
+      if (poolExhausted && createdCount === createdBefore) {
+        wsManager.sendNotification(ws.id, { type: 'no_matches' });
       }
     }
     
@@ -351,13 +347,8 @@ const matchNewWorkspace = async (newWorkspaceId) => {
 
     const emailedUsers = new Set();
     let createdCount = 0;
-    let noMatchesNotified = false;
-    const notifyNoMatches = () => {
-      if (!noMatchesNotified) {
-        wsManager.sendNotification(ws.id, { type: 'no_matches' });
-        noMatchesNotified = true;
-      }
-    };
+    // "No matches" goes out only if this run created none at all (see the
+    // end): filling just one direction is still a match.
 
     // Fill giving and receiving one slot at a time, alternating, instead of
     // batch-filling one direction to completion before touching the other.
@@ -372,9 +363,7 @@ const matchNewWorkspace = async (newWorkspaceId) => {
         const potentialReceivers = sameLangPool.filter(c =>
           !excludedReceivers.has(c.id) && (activeReceivingCounts[c.id] || 0) < matchAmount
         );
-        if (potentialReceivers.length === 0) {
-          notifyNoMatches();
-        } else {
+        if (potentialReceivers.length > 0) {
           const rec = potentialReceivers.sort((a, b) => {
             const diff = (activeReceivingCounts[a.id] || 0) - (activeReceivingCounts[b.id] || 0);
             return diff === 0 ? 0.5 - Math.random() : diff;
@@ -408,9 +397,7 @@ const matchNewWorkspace = async (newWorkspaceId) => {
         const potentialGivers = sameLangPool.filter(c =>
           !excludedGivers.has(c.id) && (activeGivingCounts[c.id] || 0) < matchAmount
         );
-        if (potentialGivers.length === 0) {
-          notifyNoMatches();
-        } else {
+        if (potentialGivers.length > 0) {
           const giv = potentialGivers.sort((a, b) => {
             const diff = (activeGivingCounts[a.id] || 0) - (activeGivingCounts[b.id] || 0);
             return diff === 0 ? 0.5 - Math.random() : diff;
@@ -441,6 +428,32 @@ const matchNewWorkspace = async (newWorkspaceId) => {
       }
 
       if ((activeGivingCounts[ws.id] || 0) >= matchAmount && (activeReceivingCounts[ws.id] || 0) >= matchAmount) break;
+    }
+
+    // Every new site gets at least one connection when anyone eligible
+    // exists: if all same-language sites are at their matchAmount limit, go
+    // over the limit once with the least busy one. The new site receives the
+    // link (giving to it is the other site's choice to approve).
+    if (createdCount === 0 && sameLangPool.length > 0) {
+      const load = (c) => (activeGivingCounts[c.id] || 0) + (activeReceivingCounts[c.id] || 0);
+      const pick = sameLangPool
+        .filter(c => !excludedGivers.has(c.id))
+        .sort((a, b) => (load(a) - load(b)) || (0.5 - Math.random()))[0];
+      if (pick) {
+        const thread = await prisma.exchangeThread.create({
+          data: { giverWorkspaceId: pick.id, receiverWorkspaceId: ws.id, stage: 'NEW', status: 'PENDING' }
+        });
+        wsManager.sendNotification(pick.id, { type: 'new_thread', threadId: thread.id, direction: 'give', otherDomain: ws.domain });
+        wsManager.sendNotification(ws.id, { type: 'new_thread', threadId: thread.id, direction: 'receive', otherDomain: pick.domain });
+        const pickOwner = pick.teamMembers?.[0]?.user;
+        if (pickOwner) await sendNewMatchEmail(pickOwner.email, pickOwner.name, true, ws.domain, pickOwner.language || pick.language || 'en');
+        if (wsOwner) await sendNewMatchEmail(wsOwner.email, wsOwner.name, false, pick.domain, wsOwner.language || wsLang);
+        createdCount++;
+      }
+    }
+
+    if (createdCount === 0) {
+      wsManager.sendNotification(ws.id, { type: 'no_matches' });
     }
 
     console.log(`[${new Date().toISOString()}] Immediate first-match created ${createdCount} connection(s) for workspace ${newWorkspaceId}.`);

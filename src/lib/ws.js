@@ -162,6 +162,13 @@ class SocketManager {
     }
   }
 
+  // Admin-only events such as 'new_client' and 'card_added'.
+  notifyAdminsEvent(event, payload) {
+    if (this.io) {
+      this.io.to('admins').emit(event, payload);
+    }
+  }
+
   async broadcastGlobalNotification(payload) {
     if (this.io) {
       this.io.emit('notification', payload);

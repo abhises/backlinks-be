@@ -501,6 +501,55 @@ const sendNewFeedbackEmail = async (adminEmail, adminName, submitterName, submit
   }
 };
 
+// ── Admin alerts: new client signed up / client added a card ──
+// Admin-facing, so English only.
+const sendAdminClientAlertEmail = async (adminEmail, adminName, { subject, heading, lines, ctaPath, ctaLabel }) => {
+  if (process.env.NODE_ENV !== 'production') return;
+  const url = `${getFrontendUrl('en')}${ctaPath}`;
+  try {
+    const info = await transporter.sendMail({
+      from: `"SerpSupport" <${process.env.EMAIL_USER}>`,
+      to: adminEmail,
+      subject,
+      html: emailWrapper(`
+        ${h1(heading)}
+        ${p(`Hi ${adminName ? escapeHtml(adminName) : 'there'},`)}
+        ${lines.map(p).join('')}
+        ${ctaButton(url, ctaLabel)}
+      `),
+    });
+    console.log('Admin alert email sent: %s', info.messageId);
+  } catch (error) {
+    console.error('Error sending admin alert email:', error);
+  }
+};
+
+const sendAdminNewClientEmail = (adminEmail, adminName, client) =>
+  sendAdminClientAlertEmail(adminEmail, adminName, {
+    subject: `New client joined: ${client.name || client.email}`,
+    heading: 'New client joined 🎉',
+    lines: [
+      `<strong>${escapeHtml(client.name || '')}</strong> (${escapeHtml(client.email)}) just created a SerpSupport account${client.method === 'google' ? ' with Google' : ''}.`,
+      'They still need to add a card to start their free trial.',
+    ],
+    ctaPath: '/admin/users',
+    ctaLabel: 'View Users',
+  });
+
+const sendAdminCardAddedEmail = (adminEmail, adminName, client) =>
+  sendAdminClientAlertEmail(adminEmail, adminName, {
+    subject: `Card added: ${client.name || client.email}`,
+    heading: 'Client added payment details 💳',
+    lines: [
+      `<strong>${escapeHtml(client.name || '')}</strong> (${escapeHtml(client.email)}) just added a card through Stripe.`,
+      client.trialEndsAt
+        ? `Their free trial runs until <strong>${new Date(client.trialEndsAt).toUTCString().slice(0, 16)}</strong>, then the card is charged.`
+        : `Subscription status: <strong>${escapeHtml(client.status || 'ACTIVE')}</strong>.`,
+    ],
+    ctaPath: '/admin/subscriptions',
+    ctaLabel: 'View Subscriptions',
+  });
+
 module.exports = {
   sendWelcomeEmail,
   sendNewMatchEmail,
@@ -510,4 +559,6 @@ module.exports = {
   sendAdminBroadcastEmail,
   sendNewTicketEmail,
   sendNewFeedbackEmail,
+  sendAdminNewClientEmail,
+  sendAdminCardAddedEmail,
 };

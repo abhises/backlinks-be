@@ -4,6 +4,7 @@ const wsManager = require('../lib/ws');
 const { sendSubscriptionActiveEmail } = require('../lib/email');
 const { isBetaMode } = require('../lib/platformMode');
 const { hasFreeAccess } = require('../lib/access');
+const { notifyAdminsCardAdded } = require('../lib/adminAlerts');
 
 const getUserWorkspace = async (userId) => {
   const member = await prisma.teamMember.findFirst({ where: { userId }, select: { workspaceId: true } });
@@ -119,6 +120,14 @@ const applyCheckoutSession = async (session) => {
   const alreadyApplied = count === 0;
   if (alreadyApplied) {
     await prisma.user.update({ where: { id: userId }, data: { subscriptionStatus: newStatus } });
+  }
+
+  // First time this subscription is linked = the client just added a card.
+  if (!alreadyApplied) {
+    notifyAdminsCardAdded(
+      { id: userId, name: existingUser.name, email: existingUser.email },
+      { trialEndsAt: stripeTrialEnd, status: newStatus },
+    );
   }
 
   if (newStatus === 'ACTIVE' && !alreadyApplied) {

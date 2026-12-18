@@ -378,6 +378,23 @@ const resetPassword = async (req, res) => {
   }
 };
 
+// The person's own name (Settings → Website profile / Account).
+const updateProfile = async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name || name.length > 100) return res.status(400).json({ error: 'Name must be 1 to 100 characters' });
+  try {
+    const user = await prisma.user.update({
+      where: { id: req.user.userId },
+      data: { name },
+      select: { id: true, name: true, email: true, role: true, language: true, passwordSetupPending: true },
+    });
+    res.json({ user });
+  } catch (err) {
+    console.error('Error in updateProfile:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+
 const updateLanguage = async (req, res) => {
   const { language } = req.body;
   if (!language || !['en', 'fi', 'nl'].includes(String(language).toLowerCase().trim())) {
@@ -437,6 +454,7 @@ module.exports = {
   forgotPassword,
   resetPassword,
   setPassword,
+  updateProfile,
   updateLanguage,
   logout
 };

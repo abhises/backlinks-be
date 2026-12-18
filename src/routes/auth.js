@@ -23,6 +23,7 @@ router.post('/set-password', authMiddleware, setPasswordValidator, validate, aut
 router.post('/reset-password', authIpLimiter, authLimiter, resetPasswordValidator, validate, authController.resetPassword);
 router.post('/logout', authController.logout);
 router.get('/me', authMiddleware, authController.getMe);
+router.patch('/profile', authMiddleware, authController.updateProfile);
 router.patch('/language', authMiddleware, updateLanguageValidator, validate, authController.updateLanguage);
 
 module.exports = router;
